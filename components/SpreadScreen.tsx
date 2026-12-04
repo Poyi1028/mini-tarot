@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useEffect, useRef, useState } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { GOLD, MUTED, gold } from '@/lib/constants';
 import { EASE, DUR } from '@/lib/motion';
 import { TAROT_CARDS } from '@/lib/tarot-cards';
@@ -15,7 +15,6 @@ import TextAction from './decor/TextAction';
 interface Position {
   key: string;
   cn: string;
-  desc: string;
 }
 
 // 一次抽牌的結果：牌本身 + 是否逆位
@@ -24,79 +23,93 @@ interface DrawnCard {
   reversed: boolean;
 }
 
-// Hero-card geometry — single source of truth for the spread. Ratio matches
-// the 300×527 artwork (≈0.5676). Everything below (slots, container height,
-// triangle guide, centering offsets) is derived from these two numbers.
-const CARD_W = 124;
-const CARD_H = 218;
-
-const POSITIONS: Position[] = [
-  { key: 'past', cn: '過 去', desc: '根源與所來之路' },
-  { key: 'present', cn: '現 在', desc: '此刻的能量' },
-  { key: 'future', cn: '未 來', desc: '正在成形的趨向' },
+const POSITIONS: readonly Position[] = [
+  { key: 'past', cn: '過 去' },
+  { key: 'present', cn: '現 在' },
+  { key: 'future', cn: '未 來' },
 ];
 
-// Card centers relative to the spread container's center. Spaced so the three
-// 124-wide cards clear each other (bottom pair sits outside the top card's
-// width, with a vertical gap above) — no overlap.
-const SLOTS = [
-  { x: 0, y: -100 },
-  { x: -130, y: 82 },
-  { x: 130, y: 82 },
-];
+// Keep exact 300×527 aspect ratio while adapting to narrow/short phones so the
+// three-card triangle never clips at the edges or overlaps labels.
+function computeSpreadMetrics(containerW: number) {
+  const cardW = Math.round(Math.max(100, Math.min(124, containerW * 0.285)));
+  const cardH = Math.round((cardW * 527) / 300);
+  const maxSideX = Math.floor(containerW / 2 - cardW / 2 - 20);
+  const sideX = Math.min(130, Math.max(Math.round(cardW * 0.72), maxSideX));
+  const topY = -(Math.round(cardH / 2) + 26);
+  const bottomY = Math.round(cardH / 2) + 34;
+  const stageH = cardH * 2 + 158;
+  return {
+    cardW,
+    cardH,
+    xs: [0, -sideX, sideX] as const,
+    ys: [topY, bottomY, bottomY] as const,
+    stageH,
+  };
+}
 
 function FlipCard({
   card,
   reversed,
   flipped,
   isNext,
+  interactive,
+  position,
+  cardW,
+  cardH,
   onFlip,
 }: {
   card: Card;
   reversed: boolean;
   flipped: boolean;
   isNext: boolean;
+  interactive: boolean;
+  position: Position;
+  cardW: number;
+  cardH: number;
   onFlip: () => void;
 }) {
+  const reduceMotion = useReducedMotion();
+  const orientation = reversed ? '逆位' : '正位';
+
   return (
     <div className="relative">
-      <div
+      <button
+        type="button"
         onClick={onFlip}
-        className="relative"
+        disabled={!interactive}
+        aria-label={
+          flipped
+            ? `查看${position.cn.replaceAll(' ', '')}：${card.cn}${orientation}牌義`
+            : `揭開${position.cn.replaceAll(' ', '')}牌`
+        }
+        className="relative block border-0 bg-transparent p-0 disabled:cursor-default"
         style={{
-          width: CARD_W,
-          height: CARD_H,
+          width: cardW,
+          height: cardH,
           perspective: 1200,
-          cursor: 'pointer',
-          borderRadius: CARD_W * 0.08,
-          overflow: 'hidden',
+          cursor: interactive ? 'pointer' : 'default',
+          borderRadius: cardW * 0.08,
         }}
       >
-        {/* Base aura — every card emits a faint gold breath at all times, so the
-            spread feels softly alive (not just the next/flipped card lit). Kept
-            low so three cards together don't blow out; the pulse/hero layers
-            stack on top. */}
+        {/* Base aura */}
         <div
           className="pointer-events-none absolute -inset-1 rounded-xl"
           style={{ boxShadow: `0 0 12px ${gold(0.1)}` }}
         />
-        {/* Gentle pulse on ONLY the next card to flip — guides the eye one step
-            at a time. Other unflipped cards rest dark; the central halo carries
-            the overall draw. Breathes via opacity (softer, calmer than a
-            box-shadow keyframe). */}
+        {/* Gentle pulse on ONLY the next card to flip */}
         <motion.div
           className="pointer-events-none absolute -inset-2 rounded-xl"
           style={{ boxShadow: `0 0 16px ${gold(0.2)}, inset 0 0 0 1px ${gold(0.22)}` }}
           initial={false}
-          animate={{ opacity: !flipped && isNext ? [0.35, 0.7, 0.35] : 0 }}
+          animate={{ opacity: !flipped && isNext ? (reduceMotion ? 0.62 : [0.35, 0.7, 0.35]) : 0 }}
           transition={
-            !flipped && isNext
+            !reduceMotion && !flipped && isNext
               ? { duration: 3.6, repeat: Infinity, ease: 'easeInOut' }
-              : { duration: 0.7, ease: EASE.out }
+              : { duration: reduceMotion ? 0 : 0.7, ease: EASE.out }
           }
         />
-        {/* Steady hero glow once revealed — slightly restrained so three lit
-            cards don't blow out together. */}
+        {/* Steady hero glow once revealed */}
         <div
           className="pointer-events-none absolute -inset-1.5 rounded-xl transition-opacity duration-1000"
           style={{
@@ -105,23 +118,17 @@ function FlipCard({
           }}
         />
 
-        <CardFlip card={card} reversed={reversed} flipped={flipped} w={CARD_W} h={CARD_H} />
-      </div>
+        <CardFlip card={card} reversed={reversed} flipped={flipped} w={cardW} h={cardH} />
+      </button>
     </div>
   );
 }
 
-// Closing rite — stripped to its essence: a gold thread leading down from the
-// spread into the single return-home rite. All closing reading text has been
-// removed for a quieter, more minimal screen.
 function ReadingPanel({ onRestart }: { onRestart: () => void }) {
   return (
     <div className="pt-1">
-      {/* Gold thread falling from the spread into the close */}
-      <div className="mx-auto h-7 w-px bg-gradient-to-b from-transparent via-gold-soft/30 to-gold-soft/60" />
-
-      {/* Return home — placed at the end of the page as the closing action. */}
-      <div className="mb-1 mt-5 flex justify-center">
+      <div className="mx-auto h-6 w-px bg-gradient-to-b from-transparent via-gold-soft/30 to-gold-soft/60" />
+      <div className="mb-1 mt-4 flex justify-center">
         <TextAction eyebrow="↺" label="回到首頁" onClick={onRestart} ariaLabel="回到首頁" />
       </div>
     </div>
@@ -129,29 +136,54 @@ function ReadingPanel({ onRestart }: { onRestart: () => void }) {
 }
 
 export default function SpreadScreen({ question, onRestart }: { question: string; onRestart: () => void }) {
-  const drawn = useMemo<DrawnCard[]>(() => {
+  const [drawn] = useState<DrawnCard[]>(() => {
     const pool = [...TAROT_CARDS];
     for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
     }
-    // 每張牌各有 50% 機率逆位
     return pool.slice(0, 3).map((card) => ({ card, reversed: Math.random() < 0.5 }));
-  }, []);
+  });
 
   const [phase, setPhase] = useState<'merging' | 'spread'>('merging');
   const [flipped, setFlipped] = useState<boolean[]>([false, false, false]);
   const [showReading, setShowReading] = useState(false);
   const [detail, setDetail] = useState<number | null>(null);
+  const [spreadReady, setSpreadReady] = useState(false);
+  const [metrics, setMetrics] = useState(() => computeSpreadMetrics(390));
+  const stageRef = useRef<HTMLDivElement>(null);
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
-    const t = setTimeout(() => setPhase('spread'), 1400);
-    return () => clearTimeout(t);
+    const el = stageRef.current;
+    if (!el) return;
+
+    const update = () => {
+      if (el.clientWidth > 0) setMetrics(computeSpreadMetrics(el.clientWidth));
+    };
+
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
+  useEffect(() => {
+    const t = setTimeout(() => setPhase('spread'), reduceMotion ? 0 : 1400);
+    return () => clearTimeout(t);
+  }, [reduceMotion]);
+
+  useEffect(() => {
+    if (phase !== 'spread') return;
+    const settleDuration = reduceMotion ? 0 : 1300 + (POSITIONS.length - 1) * 220;
+    const t = setTimeout(() => setSpreadReady(true), settleDuration);
+    return () => clearTimeout(t);
+  }, [phase, reduceMotion]);
+
   function flipCard(i: number) {
-    if (flipped[i]) return;
     setFlipped((prev) => {
+      if (prev[i]) return prev;
       const next = [...prev];
       next[i] = true;
       return next;
@@ -159,178 +191,174 @@ export default function SpreadScreen({ question, onRestart }: { question: string
   }
 
   const allFlipped = flipped.every(Boolean);
-  // The one unflipped card the eye should go to next (-1 once all are flipped).
   const nextIndex = flipped.findIndex((f) => !f);
 
   useEffect(() => {
     if (!allFlipped) return;
-    const t = setTimeout(() => setShowReading(true), 1200);
+    const t = setTimeout(() => setShowReading(true), reduceMotion ? 0 : 1000);
     return () => clearTimeout(t);
-  }, [allFlipped]);
+  }, [allFlipped, reduceMotion]);
+
+  const { cardW, cardH, xs, ys, stageH } = metrics;
 
   return (
     <div className="absolute inset-0">
       <Starfield density={20} seed={13} />
 
-      <div className={`absolute inset-0 ${showReading ? 'overflow-y-auto' : 'overflow-hidden'}`}>
-      <div className="relative z-[2] flex min-h-full flex-col px-6 pb-6 pt-[52px]">
-        {/* The question, quietly restated above the spread — no "YOUR QUESTION"
-            label, just the words themselves. */}
-        <motion.div
-          className="text-center"
-          animate={{ opacity: phase === 'merging' ? 0.35 : 0.9 }}
-          transition={{ duration: DUR.slow, delay: 0.4, ease: EASE.out }}
+      <div
+        className="absolute inset-0 overflow-y-auto overflow-x-hidden"
+        aria-hidden={detail !== null ? true : undefined}
+        inert={detail !== null ? true : undefined}
+      >
+        <div
+          className="relative z-[2] flex min-h-full flex-col px-5 sm:px-6"
+          style={{
+            paddingTop: 'calc(var(--safe-top) + 18px)',
+            paddingBottom: 'calc(var(--safe-bottom) + 20px)',
+          }}
         >
-          <div className="px-6 font-serif text-[14px] leading-[1.8] tracking-[1.5px] text-parchment">
-            「{question}」
-          </div>
-        </motion.div>
-
-        {/* Triangle spread — the cards are the focal point; closing reading text
-            has been stripped for a quieter, more minimal screen. */}
-        <div className="relative mt-4 h-[520px] w-full flex-shrink-0">
-          {/* 背景三角法陣 — connects the three card centres into the 聖三角 sigil,
-              with enclosing circles. Behind the cards (z-0); breathes gently. */}
-          <motion.svg
-            className="pointer-events-none absolute left-1/2 top-1/2 z-0 -translate-x-1/2 -translate-y-1/2"
-            width={380}
-            height={380}
-            viewBox="-190 -190 380 380"
-            style={{ overflow: 'visible' }}
-            initial={false}
-            animate={{ opacity: phase === 'spread' ? [0.32, 0.52, 0.32] : 0.16 }}
-            transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
+          {/* The question, quietly restated above the spread */}
+          <motion.div
+            className="text-center"
+            animate={{ opacity: phase === 'merging' ? 0.35 : 0.9 }}
+            transition={{ duration: DUR.slow, delay: 0.4, ease: EASE.out }}
           >
-            <circle cx={0} cy={21} r={162} fill="none" stroke={GOLD} strokeWidth={0.6} opacity={0.22} />
-            <circle cx={0} cy={21} r={150} fill="none" stroke={GOLD} strokeWidth={0.4} opacity={0.14} />
-            <path
-              d="M 0 -100 L -130 82 L 130 82 Z"
-              fill={GOLD}
-              fillOpacity={0.02}
-              stroke={GOLD}
-              strokeWidth={0.9}
-              strokeOpacity={0.28}
-              strokeLinejoin="round"
-            />
-            <circle cx={0} cy={-100} r={7} fill="none" stroke={GOLD} strokeWidth={0.6} opacity={0.5} />
-            <circle cx={-130} cy={82} r={7} fill="none" stroke={GOLD} strokeWidth={0.6} opacity={0.5} />
-            <circle cx={130} cy={82} r={7} fill="none" stroke={GOLD} strokeWidth={0.6} opacity={0.5} />
-            <circle cx={0} cy={21} r={3} fill={GOLD} opacity={0.4} />
-          </motion.svg>
+            <div className="max-h-[72px] overflow-hidden px-3 font-serif text-[14px] leading-[1.75] tracking-[1.5px] text-parchment [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:3]">
+              「{question}」
+            </div>
+          </motion.div>
 
-          {/* Fixed position labels — pinned to each slot, NOT riding the cards. */}
-          {POSITIONS.map((p, i) => {
-            const slot = SLOTS[i];
-            return (
+          {/* Triangle spread */}
+          <div
+            ref={stageRef}
+            className="relative -mx-5 mt-3 w-[calc(100%+2.5rem)] flex-shrink-0 sm:-mx-6 sm:w-[calc(100%+3rem)]"
+            style={{ height: stageH }}
+          >
+            {/* Fixed position labels — pinned to each slot */}
+            {POSITIONS.map((p, i) => (
               <div
                 key={p.key}
                 className="pointer-events-none absolute left-1/2 top-1/2 z-[6] whitespace-nowrap text-center transition-opacity duration-[800ms]"
                 style={{
-                  transform: `translate(calc(-50% + ${slot.x}px), calc(-50% + ${slot.y - CARD_H / 2 - 26}px))`,
+                  transform: `translate(calc(-50% + ${xs[i]}px), calc(-50% + ${ys[i] - cardH / 2 - 20}px))`,
                   opacity: phase === 'spread' ? 1 : 0,
                 }}
               >
                 <div
-                  className="font-serif text-[11px] font-light tracking-[5px] transition-colors duration-[600ms]"
+                  className="pl-[5px] font-serif text-[11px] font-light tracking-[5px] transition-colors duration-[600ms]"
                   style={{ color: flipped[i] ? GOLD : MUTED }}
                 >
                   {p.cn}
                 </div>
               </div>
-            );
-          })}
+            ))}
 
-          {drawn.map(({ card, reversed }, i) => {
-            const slot = SLOTS[i];
-            const isMerging = phase === 'merging';
-            return (
-              <motion.div
-                key={card.num}
-                className="absolute left-1/2 top-1/2"
-                style={{ zIndex: 10 + i, marginLeft: -CARD_W / 2, marginTop: -CARD_H / 2 }}
-                initial={false}
-                animate={{
-                  x: isMerging ? 0 : slot.x,
-                  y: isMerging ? 70 : slot.y,
-                  rotate: isMerging ? (i - 1) * 4 : 0,
-                  scale: isMerging ? 0.82 : 1,
-                }}
-                transition={{
-                  duration: 1.3,
-                  ease: EASE.reveal,
-                  delay: isMerging ? 0 : i * 0.22,
-                }}
-              >
-                <FlipCard
-                  card={card}
-                  reversed={reversed}
-                  flipped={flipped[i]}
-                  isNext={phase === 'spread' && i === nextIndex}
-                  onFlip={() => (flipped[i] ? setDetail(i) : flipCard(i))}
-                />
-              </motion.div>
-            );
-          })}
-
-          {/* Card names — surface beneath each card once it's flipped, with its
-              ritual mark. Pinned to the slot, like the labels above. */}
-          {drawn.map(({ card: c }, i) => {
-            const slot = SLOTS[i];
-            return (
-              <div
-                key={`name-${c.num}`}
-                className="pointer-events-none absolute left-1/2 top-1/2 z-[6] flex flex-col items-center whitespace-nowrap text-center transition-all duration-[800ms]"
-                style={{
-                  transform: `translate(calc(-50% + ${slot.x}px), calc(-50% + ${
-                    slot.y + CARD_H / 2 + (flipped[i] ? 36 : 46)
-                  }px))`,
-                  opacity: flipped[i] ? 1 : 0,
-                }}
-              >
-                <div className="mb-1.5 flex h-5 items-center justify-center text-gold-soft">
-                  {c.arcana === 'minor' ? (
-                    <SuitGlyph suit={c.suit} size={16} />
-                  ) : (
-                    <span className="font-display text-[14px] leading-none tracking-[1px]">{c.roman}</span>
-                  )}
-                </div>
-                <div className="font-serif text-[16px] font-light leading-none tracking-[4px] text-parchment">
-                  {c.cn}
-                </div>
-                <div
-                  className="mt-1.5 italic"
-                  style={{ fontFamily: 'var(--font-cormorant)', fontSize: 11, letterSpacing: 1.2, color: MUTED }}
+            {drawn.map(({ card, reversed }, i) => {
+              const isMerging = phase === 'merging';
+              return (
+                <motion.div
+                  key={card.num}
+                  className="absolute left-1/2 top-1/2"
+                  style={{
+                    zIndex: 10 + i,
+                    marginLeft: -cardW / 2,
+                    marginTop: -cardH / 2,
+                  }}
+                  initial={false}
+                  animate={{
+                    x: isMerging ? 0 : xs[i],
+                    y: isMerging ? 60 : ys[i],
+                    rotate: isMerging ? (i - 1) * 4 : 0,
+                    scale: isMerging ? 0.82 : 1,
+                  }}
+                  transition={{
+                    duration: reduceMotion ? 0 : 1.3,
+                    ease: EASE.reveal,
+                    delay: reduceMotion || isMerging ? 0 : i * 0.22,
+                  }}
                 >
-                  {c.en}
+                  <FlipCard
+                    card={card}
+                    reversed={reversed}
+                    flipped={flipped[i]}
+                    isNext={spreadReady && i === nextIndex}
+                    interactive={spreadReady}
+                    position={POSITIONS[i]}
+                    cardW={cardW}
+                    cardH={cardH}
+                    onFlip={() => (flipped[i] ? setDetail(i) : flipCard(i))}
+                  />
+                </motion.div>
+              );
+            })}
+
+            {/* Card names — surface beneath each card once flipped */}
+            {drawn.map(({ card: c, reversed }, i) => {
+              if (!flipped[i]) return null;
+              return (
+                <div
+                  key={`name-${c.num}`}
+                  className="pointer-events-none absolute left-1/2 top-1/2 z-[15] flex animate-fade-in flex-col items-center text-center"
+                  style={{
+                    maxWidth: cardW + 28,
+                    transform: `translate(calc(-50% + ${xs[i]}px), calc(-50% + ${
+                      ys[i] + cardH / 2 + 30
+                    }px))`,
+                  }}
+                >
+                  <div className="mb-1 flex h-4 items-center justify-center gap-1.5 text-gold-soft">
+                    {c.arcana === 'minor' ? (
+                      <SuitGlyph suit={c.suit} size={14} />
+                    ) : (
+                      <span className="font-display text-[13px] leading-none tracking-[1px]">{c.roman}</span>
+                    )}
+                    {reversed && (
+                      <span className="font-serif text-[10px] leading-none tracking-[1px] text-muted">
+                        逆位
+                      </span>
+                    )}
+                  </div>
+                  <div className="whitespace-nowrap pl-[3px] font-serif text-[14px] font-light leading-none tracking-[3px] text-parchment sm:text-[15px]">
+                    {c.cn}
+                  </div>
+                  <div
+                    className="mt-1 w-full truncate italic"
+                    style={{ fontFamily: 'var(--font-cormorant)', fontSize: 11, letterSpacing: 0.8, color: MUTED }}
+                  >
+                    {c.en}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
 
-        {/* Flip hint */}
-        <div
-          className="mt-1 min-h-[34px] text-center text-xs leading-[2] tracking-[4px] text-muted transition-opacity duration-[600ms]"
-          style={{ opacity: phase === 'spread' && !allFlipped ? 1 : 0 }}
-        >
-          逐一輕觸卡牌
-          <br />
-          讓訊息向你揭示
-        </div>
+          {/* Flip / inspect hint */}
+          <div className="mt-2 min-h-[34px] text-center text-xs leading-[1.9] tracking-[3.5px] text-muted">
+            {spreadReady && !allFlipped && (
+              <>
+                逐一輕觸卡牌
+                <br />
+                讓訊息向你揭示
+              </>
+            )}
+            {allFlipped && (
+              <span className="pl-[3.5px] text-[11px] text-gold-soft/75">
+                輕觸任一張牌查看完整牌義
+              </span>
+            )}
+          </div>
 
-        {/* Reading */}
-        <motion.div
-          className="mt-auto pb-2 pt-12"
-          initial={false}
-          animate={{
-            opacity: showReading ? 1 : 0,
-            y: showReading ? 0 : 20,
-          }}
-          transition={{ duration: DUR.slow, ease: EASE.out }}
-          style={{ pointerEvents: showReading ? 'auto' : 'none' }}
-        >
-          <ReadingPanel onRestart={onRestart} />
-        </motion.div>
+          {/* Reading / return home */}
+          {showReading && (
+            <motion.div
+              className="mt-auto pb-1 pt-5"
+              initial={{ opacity: 0, y: reduceMotion ? 0 : 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: reduceMotion ? 0 : DUR.slow, ease: EASE.out }}
+            >
+              <ReadingPanel onRestart={onRestart} />
+            </motion.div>
+          )}
         </div>
       </div>
 

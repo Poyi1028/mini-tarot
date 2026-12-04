@@ -7,12 +7,14 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { MUTED, PARCHMENT } from '@/lib/constants';
+import { AnimatePresence, animate, motion, useMotionValue, useTransform } from 'framer-motion';
+import { MUTED, PARCHMENT, gold } from '@/lib/constants';
 import { EASE, DUR, SPRING_TAP, TAP } from '@/lib/motion';
 import { QUOTES, type Quote } from '@/lib/quotes';
 import {
   dateDisplay,
+  DAILY_STORAGE_KEY,
+  localDateKey,
   prepareDailyDraw,
   saveDailyDraw,
   type PreparedDailyDraw,
@@ -28,8 +30,8 @@ const HOME_BG = `
   linear-gradient(180deg, #0c0b11 0%, #0a0910 55%, #08070d 100%)
 `;
 
-const DAILY_CARD_W = 184;
-const DAILY_CARD_H = 323;
+const DAILY_CARD_WIDTH = 'min(46vw, clamp(122px, 21.5dvh, 174px))';
+const DAILY_CARD_RADIUS = 'clamp(10px, 1.8dvh, 14px)';
 const DAILY_CHARGE_MS = 1400;
 
 export default function HomeScreen({
@@ -47,20 +49,77 @@ export default function HomeScreen({
   const [dailyRevealed, setDailyRevealed] = useState(false);
   const [dailyDetail, setDailyDetail] = useState(false);
   const [isCharging, setIsCharging] = useState(false);
-  const [chargeProgress, setChargeProgress] = useState(0);
-  const chargeStartedAtRef = useRef(0);
-  const chargeFrameRef = useRef<number | null>(null);
+  const chargeProgress = useMotionValue(0);
+  const chargeWidth = useTransform(chargeProgress, (progress) => `${progress * 100}%`);
+  const chargeGlow = useTransform(chargeProgress, (progress) =>
+    `0 0 ${8 + progress * 18}px ${gold(0.18 + progress * 0.26)}`,
+  );
+  const chargeAnimationRef = useRef<ReturnType<typeof animate> | null>(null);
+  const dailyDateRef = useRef<string | null>(null);
+  const initializedRef = useRef(false);
 
   useEffect(() => {
-    setQuote(QUOTES[Math.floor(Math.random() * QUOTES.length)]);
+    let midnightTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const prepared = prepareDailyDraw();
-    setDailyState(prepared);
-    if (prepared.alreadyDrawn) {
-      setDailyFlipped(true);
-      setDailyRevealed(true);
+    const loadDaily = () => {
+      chargeAnimationRef.current?.stop();
+      chargeAnimationRef.current = null;
+
+      const prepared = prepareDailyDraw();
+      dailyDateRef.current = prepared.draw.dateKey;
+      setDailyState(prepared);
+      setDailyFlipped(prepared.alreadyDrawn);
+      setDailyRevealed(prepared.alreadyDrawn);
+      setDailyDetail(false);
+      setIsCharging(false);
+      chargeProgress.set(0);
+    };
+
+    const refreshIfDateChanged = () => {
+      if (dailyDateRef.current !== localDateKey()) loadDaily();
+    };
+
+    const scheduleMidnightRefresh = () => {
+      if (midnightTimer) clearTimeout(midnightTimer);
+      const now = new Date();
+      const nextMidnight = new Date(now);
+      nextMidnight.setHours(24, 0, 0, 50);
+      midnightTimer = setTimeout(() => {
+        loadDaily();
+        scheduleMidnightRefresh();
+      }, nextMidnight.getTime() - now.getTime());
+    };
+
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      setQuote(QUOTES[Math.floor(Math.random() * QUOTES.length)]);
+      loadDaily();
+    } else {
+      refreshIfDateChanged();
     }
-  }, []);
+    scheduleMidnightRefresh();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshIfDateChanged();
+        scheduleMidnightRefresh();
+      }
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === DAILY_STORAGE_KEY) loadDaily();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', refreshIfDateChanged);
+    window.addEventListener('storage', handleStorage);
+
+    return () => {
+      if (midnightTimer) clearTimeout(midnightTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', refreshIfDateChanged);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [chargeProgress]);
 
   useEffect(() => {
     if (!dailyFlipped || dailyRevealed) return;
@@ -70,58 +129,49 @@ export default function HomeScreen({
 
   const dailyDraw = dailyState?.draw;
 
-  const clearChargeFrame = () => {
-    if (chargeFrameRef.current === null) return;
-    cancelAnimationFrame(chargeFrameRef.current);
-    chargeFrameRef.current = null;
+  const stopChargeAnimation = () => {
+    chargeAnimationRef.current?.stop();
+    chargeAnimationRef.current = null;
   };
 
-  useEffect(() => clearChargeFrame, []);
+  useEffect(
+    () => () => {
+      chargeAnimationRef.current?.stop();
+    },
+    [],
+  );
 
   const resetDailyCharge = () => {
-    clearChargeFrame();
+    stopChargeAnimation();
     setIsCharging(false);
-    setChargeProgress(0);
+    chargeProgress.set(0);
   };
 
   const revealDailyDraw = () => {
     if (!dailyDraw || dailyFlipped) return;
 
-    clearChargeFrame();
+    stopChargeAnimation();
     saveDailyDraw(dailyDraw);
     setDailyFlipped(true);
     setIsCharging(false);
-    setChargeProgress(1);
+    chargeProgress.set(1);
   };
 
   const startDailyCharge = (event: PointerEvent<HTMLButtonElement>) => {
     if (!dailyDraw || dailyFlipped) return;
 
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    clearChargeFrame();
-    chargeStartedAtRef.current = performance.now();
+    stopChargeAnimation();
     setIsCharging(true);
-    setChargeProgress(0);
-
-    const tick = (now: number) => {
-      const nextProgress = Math.min(
-        (now - chargeStartedAtRef.current) / DAILY_CHARGE_MS,
-        1,
-      );
-
-      setChargeProgress(nextProgress);
-
-      if (nextProgress >= 1) {
-        chargeFrameRef.current = null;
+    chargeProgress.set(0);
+    chargeAnimationRef.current = animate(chargeProgress, 1, {
+      duration: DAILY_CHARGE_MS / 1000,
+      ease: 'linear',
+      onComplete: () => {
+        chargeAnimationRef.current = null;
         revealDailyDraw();
-        return;
-      }
-
-      chargeFrameRef.current = requestAnimationFrame(tick);
-    };
-
-    chargeFrameRef.current = requestAnimationFrame(tick);
+      },
+    });
   };
 
   const cancelDailyCharge = () => {
@@ -143,12 +193,21 @@ export default function HomeScreen({
 
   return (
     <div
-      className="absolute inset-0 flex flex-col items-center px-6 pb-4"
-      style={{ background: HOME_BG, paddingTop: 24 }}
+      className="absolute inset-0 flex flex-col items-center px-5 sm:px-6"
+      style={{
+        background: HOME_BG,
+        paddingTop: 'calc(var(--safe-top) + 16px)',
+        paddingBottom: 'calc(var(--safe-bottom) + 12px)',
+      }}
     >
-      <NightSky />
+      <div
+        className="contents"
+        aria-hidden={dailyDetail ? true : undefined}
+        inert={dailyDetail ? true : undefined}
+      >
+        <NightSky />
 
-      <motion.header
+        <motion.header
         className="relative z-[2] w-full shrink-0"
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
@@ -164,10 +223,10 @@ export default function HomeScreen({
             </span>
           )}
         </div>
-      </motion.header>
+        </motion.header>
 
       {/* 每日牌佔據頁面中央，翻牌前後都維持同一個清楚的互動焦點。 */}
-      <motion.section
+        <motion.section
         className="relative z-[2] flex min-h-0 w-full flex-1 flex-col items-center justify-center py-3"
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -193,7 +252,7 @@ export default function HomeScreen({
 
         <div
           className="relative shrink-0"
-          style={{ width: DAILY_CARD_W, height: DAILY_CARD_H, perspective: 1400 }}
+          style={{ width: DAILY_CARD_WIDTH, aspectRatio: '300 / 527', perspective: 1400 }}
         >
           {dailyDraw && (
             <motion.button
@@ -224,8 +283,9 @@ export default function HomeScreen({
                   card={dailyDraw.card}
                   reversed={dailyDraw.reversed}
                   flipped={dailyFlipped}
-                  w={DAILY_CARD_W}
-                  h={DAILY_CARD_H}
+                  w="100%"
+                  h="100%"
+                  radius={DAILY_CARD_RADIUS}
                 />
               </motion.div>
 
@@ -233,17 +293,13 @@ export default function HomeScreen({
                 <>
                   <motion.span
                     className="pointer-events-none absolute -inset-2 rounded-[18px] border border-gold/25"
-                    style={{
-                      boxShadow: `0 0 ${8 + chargeProgress * 18}px rgba(218, 186, 107, ${
-                        0.18 + chargeProgress * 0.26
-                      })`,
-                    }}
+                    style={{ boxShadow: chargeGlow }}
                     animate={{ opacity: isCharging ? 1 : 0 }}
                     transition={{ duration: 0.18, ease: EASE.out }}
                   />
                   <motion.span
-                    className="pointer-events-none absolute -bottom-5 left-0 h-px rounded-full bg-gold/85"
-                    style={{ width: `${chargeProgress * 100}%` }}
+                    className="pointer-events-none absolute -bottom-3 left-0 h-[1.5px] rounded-full bg-gold/85"
+                    style={{ width: chargeWidth }}
                     animate={{ opacity: isCharging ? 1 : 0 }}
                     transition={{ duration: 0.12, ease: EASE.out }}
                   />
@@ -255,7 +311,7 @@ export default function HomeScreen({
 
         <div
           id="daily-oracle-status"
-          className="mt-3 flex min-h-10 flex-col items-center justify-center text-center"
+          className="mt-4 flex min-h-11 flex-col items-center justify-center text-center"
           aria-live="polite"
         >
           {dailyRevealed && dailyDraw ? (
@@ -264,27 +320,30 @@ export default function HomeScreen({
               onClick={() => setDailyDetail(true)}
               whileTap={TAP}
               transition={SPRING_TAP}
-              className="group flex min-h-10 flex-col items-center justify-center"
+              className="group flex min-h-11 flex-col items-center justify-center gap-1 px-3"
               initial={{ opacity: 0, y: 5 }}
               animate={{ opacity: 1, y: 0 }}
             >
-              <span className="font-serif text-[15px] tracking-[4px] text-gold-soft">
+              <span className="font-serif text-[15px] tracking-[4px] text-gold-soft pl-[4px]">
                 {dailyDraw.card.cn}
                 {dailyDraw.reversed ? '・逆位' : ''}
+              </span>
+              <span className="text-[10px] tracking-[2.5px] text-muted pl-[2.5px]">
+                輕觸牌面查看詳情
               </span>
             </motion.button>
           ) : (
             <>
-              <span className="text-[11px] tracking-[3.5px] text-gold-soft/80">
+              <span className="text-[11px] tracking-[3.5px] text-gold-soft/80 pl-[3.5px]">
                 {isCharging ? '凝聚中...' : '長按，凝聚今日訊息'}
               </span>
             </>
           )}
         </div>
-      </motion.section>
+        </motion.section>
 
       {/* 引言只保留一個安靜的停頓，不再與每日牌競爭視覺重量。 */}
-      <div className="relative z-[2] mb-3 flex min-h-[78px] w-full shrink-0 items-center justify-center">
+        <div className="relative z-[2] mb-2 flex min-h-[58px] w-full shrink-0 items-center justify-center">
         {quote && (
           <motion.blockquote
             className="w-full max-w-[310px]"
@@ -293,7 +352,7 @@ export default function HomeScreen({
             transition={{ duration: DUR.slow, delay: 0.18, ease: EASE.out }}
           >
             <p
-              className="whitespace-pre-line text-left font-serif text-[17px] font-light leading-[1.8] tracking-[1.2px]"
+              className="whitespace-pre-line text-left font-serif text-[clamp(14px,3.8vw,16px)] font-light leading-[1.72] tracking-[1px]"
               style={{ color: PARCHMENT }}
             >
               {quote.text}
@@ -307,11 +366,11 @@ export default function HomeScreen({
             </footer>
           </motion.blockquote>
         )}
-      </div>
+        </div>
 
       {/* 頁尾把主行動與牌庫拉成同一導覽帶，層級仍低於每日牌。 */}
-      <motion.footer
-        className="relative z-[2] mt-2 flex w-full shrink-0 items-center justify-between border-t border-gold/15 pt-1"
+        <motion.footer
+        className="relative z-[2] mt-1 flex w-full shrink-0 items-center justify-between border-t border-gold/15 pt-1"
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: DUR.slow, delay: 0.28, ease: EASE.out }}
@@ -322,16 +381,17 @@ export default function HomeScreen({
           whileTap={TAP}
           transition={SPRING_TAP}
           aria-label="開始占卜"
-          className="group flex min-h-[68px] flex-col items-start justify-center px-1 text-left"
+          className="group flex min-h-[56px] flex-col items-start justify-center px-1 text-left"
         >
-          <span className="font-serif text-[18px] tracking-[5px] text-gold-soft">
+          <span className="font-serif text-[17px] tracking-[5px] text-gold-soft">
             開始占卜
           </span>
           <span className="mt-2 h-px w-20 bg-gold/45 transition-[width,opacity] duration-200 group-active:w-14 group-active:opacity-60" />
         </motion.button>
 
         <IconEntry icon="/cards.svg" label="牌庫" ariaLabel="開啟牌庫" onClick={onOpenDeck} />
-      </motion.footer>
+        </motion.footer>
+      </div>
 
       <AnimatePresence>
         {dailyDetail && dailyDraw && (

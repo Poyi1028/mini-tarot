@@ -43,6 +43,13 @@
 }
 
 @layer base {
+  :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+  }
+
   * {
     -webkit-tap-highlight-color: transparent;
     /* No iOS long-press "copy/share/look up" callout — that menu is the most
@@ -345,5 +352,16 @@
   100% {
     opacity: 0;
     transform: translate(calc(-50% + var(--dx, 0px)), -130px) scale(0.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

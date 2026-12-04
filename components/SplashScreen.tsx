@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { GOLD, PARCHMENT } from '@/lib/constants';
 import { EASE, DUR } from '@/lib/motion';
+import { useManagedTimeouts } from '@/hooks/useManagedTimeouts';
 import NightSky from './decor/NightSky';
 import CrystalBall from './CrystalBall';
 
@@ -20,39 +21,62 @@ const SAFETY_CAP = 3000; // 字體永遠 ready 不了時的保險上限（ms）
 
 export default function SplashScreen({ onDone }: { onDone: () => void }) {
   const firedRef = useRef(false);
+  const schedule = useManagedTimeouts();
+
+  const finish = useCallback(() => {
+    if (firedRef.current) return;
+    firedRef.current = true;
+    onDone();
+  }, [onDone]);
 
   useEffect(() => {
-    const fire = () => {
-      if (firedRef.current) return;
-      firedRef.current = true;
-      onDone();
+    let cancelled = false;
+    let minimumElapsed = false;
+    let fontsLoaded = false;
+    const maybeFinish = () => {
+      if (!cancelled && minimumElapsed && fontsLoaded) finish();
     };
 
-    const minHold = new Promise<void>((r) => setTimeout(r, MIN_HOLD));
+    schedule(() => {
+      minimumElapsed = true;
+      maybeFinish();
+    }, MIN_HOLD);
+
     const fontsReady =
       typeof document !== 'undefined' && document.fonts?.ready
         ? document.fonts.ready.then(() => undefined)
         : Promise.resolve();
-    const cap = new Promise<void>((r) => setTimeout(r, SAFETY_CAP));
 
-    // 取「最短停留 ∧ 字體就緒」與「保險上限」之間先到者。
-    Promise.race([Promise.all([minHold, fontsReady]).then(() => undefined), cap]).then(fire);
-  }, [onDone]);
+    void fontsReady.then(() => {
+      fontsLoaded = true;
+      maybeFinish();
+    });
+
+    schedule(finish, SAFETY_CAP);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [finish, schedule]);
 
   return (
     <div
       role="button"
       tabIndex={0}
       aria-label="進入"
-      onClick={onDone}
+      onClick={finish}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onDone();
+          finish();
         }
       }}
-      className="absolute inset-0 flex cursor-pointer flex-col items-center px-8 pb-[12vh] pt-[14vh] outline-none"
-      style={{ background: SPLASH_BG }}
+      className="absolute inset-0 flex cursor-pointer flex-col items-center px-8 outline-none"
+      style={{
+        background: SPLASH_BG,
+        paddingTop: 'calc(var(--safe-top) + 12dvh)',
+        paddingBottom: 'calc(var(--safe-bottom) + 10dvh)',
+      }}
     >
       <NightSky />
 

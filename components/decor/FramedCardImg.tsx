@@ -32,7 +32,10 @@ export default function FramedCardImg({
   lazy?: boolean;
   fadeMs?: number;
 }) {
-  const [loaded, setLoaded] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const loaded = loadedSrc === src;
+  const failed = failedSrc === src;
   const frame: CSSProperties = {
     width: width ?? '100%',
     aspectRatio: '300 / 527',
@@ -43,13 +46,29 @@ export default function FramedCardImg({
   };
   return (
     <div className="relative overflow-hidden" style={frame}>
+      {failed && (
+        <div
+          role="img"
+          aria-label={alt}
+          className="absolute inset-0 flex items-center justify-center text-gold/55"
+        >
+          <span aria-hidden="true" className="font-display text-xl">✦</span>
+        </div>
+      )}
       <img
         src={src}
-        alt={alt}
+        alt={failed ? '' : alt}
         draggable={false}
         loading={lazy ? 'lazy' : undefined}
         decoding="async"
-        onLoad={() => setLoaded(true)}
+        onLoad={() => {
+          setFailedSrc(null);
+          setLoadedSrc(src);
+        }}
+        onError={() => {
+          setLoadedSrc(null);
+          setFailedSrc(src);
+        }}
         className="block h-full w-full object-cover"
         style={{ opacity: loaded ? 1 : 0, transition: `opacity ${fadeMs}ms ease` }}
       />

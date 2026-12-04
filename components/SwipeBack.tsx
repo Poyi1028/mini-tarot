@@ -33,7 +33,9 @@ export default function SwipeBack({
   });
 
   function down(e: React.PointerEvent) {
-    if (e.clientX > EDGE) return;
+    if (!e.isPrimary) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (e.clientX - rect.left > EDGE) return;
     const st = s.current;
     st.active = true;
     st.decided = false;

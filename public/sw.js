@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mini-tarot-v3';
+const CACHE_NAME = 'mini-tarot-v4';
 
 // App Shell：離線時導頁的回退頁面 + 圖示
 const SHELL_ASSETS = [

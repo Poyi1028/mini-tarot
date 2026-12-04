@@ -41,7 +41,9 @@ export const SPRING_TAP: Transition = { type: 'spring', stiffness: 400, damping:
 export const fade: Variants = {
   initial: { opacity: 0 },
   animate: { opacity: 1 },
-  exit: { opacity: 0 },
+  // Disable the departing screen immediately so a second fast tap cannot
+  // trigger navigation through a still-visible crossfade.
+  exit: { opacity: 0, pointerEvents: 'none' },
 };
 
 

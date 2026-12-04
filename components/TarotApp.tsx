@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { EASE, DUR, fade } from '@/lib/motion';
 import SplashScreen from './SplashScreen';
 import HomeScreen from './HomeScreen';
@@ -20,17 +20,18 @@ export default function TarotApp() {
   const go = setScreen;
 
   return (
-    <div className="absolute inset-0 overflow-hidden bg-ink text-parchment font-serif">
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={screen}
-          className="absolute inset-0"
-          variants={fade}
-          initial="initial"
-          animate="animate"
-          exit="exit"
-          transition={{ duration: DUR.base, ease: EASE.inOut }}
-        >
+    <MotionConfig reducedMotion="user">
+      <div className="absolute inset-0 overflow-hidden bg-ink text-parchment font-serif">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={screen}
+            className="absolute inset-0"
+            variants={fade}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            transition={{ duration: DUR.base, ease: EASE.inOut }}
+          >
           {screen === 'splash' && <SplashScreen onDone={() => go('home')} />}
           {screen === 'home' && (
             <HomeScreen
@@ -58,8 +59,9 @@ export default function TarotApp() {
               }}
             />
           )}
-        </motion.div>
-      </AnimatePresence>
-    </div>
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
   );
 }

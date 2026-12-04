@@ -25,6 +25,12 @@ export interface MinorCard extends BaseCard {
 
 export type Card = MajorCard | MinorCard;
 
+export function getCardInterpretation(card: Card, reversed: boolean) {
+  return reversed
+    ? { keywords: card.reversedKeywords, meaning: card.reversedMeaning }
+    : { keywords: card.keywords, meaning: card.meaning };
+}
+
 // ─── Major Arcana 大阿爾克娜 (0–21) ───
 export const MAJOR_ARCANA: MajorCard[] = [
   {

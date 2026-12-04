@@ -2,14 +2,16 @@
 
 import { useState, useRef, useLayoutEffect } from 'react';
 import type { CSSProperties } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { GOLD, gold } from '@/lib/constants';
 import { EASE, DUR, TAP, SPRING_TAP } from '@/lib/motion';
+import { useManagedTimeouts } from '@/hooks/useManagedTimeouts';
 import Starfield from './Starfield';
 import Constellation from './decor/Constellation';
 import type { ConstellationVariant } from './decor/Constellation';
 import Sparkle from './decor/Sparkle';
 import TextAction from './decor/TextAction';
+import SwipeBack from './SwipeBack';
 
 interface Particle {
   id: number;
@@ -23,7 +25,16 @@ interface Particle {
 }
 
 type Phase = 'input' | 'dissolve';
-const MAX_PARTICLE_GLYPHS = 80;
+const MAX_QUESTION_LENGTH = 240;
+const MAX_PARTICLE_GLYPHS = 56;
+const MAX_PARTICLES = 160;
+const SYNC_TIMING = {
+  overlay: 1300,
+  bloom: 3300,
+  exit: 3800,
+  complete: 4300,
+  reducedComplete: 180,
+} as const;
 // The sync overlay's life: stars+lines draw in, the centre blooms, then the
 // whole thing sinks into near-black so the screen swap reads as dark→dark.
 type Stage = 'forming' | 'bloom' | 'exit';
@@ -76,10 +87,12 @@ function SyncOverlay({
 function AltarArtwork({ visible, focused }: { visible: boolean; focused: boolean }) {
   return (
     <motion.div
-      className="pointer-events-none relative h-[clamp(245px,34svh,360px)] w-[124%] max-w-[470px] shrink-0"
+      className={`pointer-events-none relative w-[118%] max-w-[440px] shrink-0 transition-[height] duration-300 ease-out ${
+        focused ? 'h-[clamp(108px,17dvh,188px)]' : 'h-[clamp(168px,27dvh,296px)]'
+      }`}
       initial={{ opacity: 0, scale: 0.975 }}
       animate={{
-        opacity: visible ? (focused ? 0.96 : 0.82) : 0,
+        opacity: visible ? (focused ? 0.92 : 0.84) : 0,
         scale: visible ? 1 : 0.985,
       }}
       transition={{ duration: DUR.slow, delay: 0.08, ease: EASE.out }}
@@ -110,7 +123,7 @@ function IntentionSeal({
       aria-label="注入意念"
       whileTap={active ? TAP : undefined}
       transition={SPRING_TAP}
-      className="absolute bottom-0 left-1/2 z-[4] flex h-[clamp(86px,22vw,104px)] w-[clamp(86px,22vw,104px)] -translate-x-1/2 translate-y-1/2 flex-col items-center justify-center rounded-full bg-ink transition-[opacity,border-color,box-shadow] duration-300 disabled:cursor-default"
+      className="absolute bottom-0 left-1/2 z-[4] flex h-[clamp(86px,22vw,100px)] w-[clamp(86px,22vw,100px)] -translate-x-1/2 translate-y-1/2 flex-col items-center justify-center rounded-full bg-ink transition-[opacity,border-color,box-shadow] duration-300 disabled:cursor-default"
       style={{
         border: `1px solid ${active ? gold(0.72) : gold(0.3)}`,
         boxShadow: active ? `0 0 0 5px #0b0a12, 0 0 0 6px ${gold(0.28)}` : '0 0 0 5px #0b0a12',
@@ -121,9 +134,9 @@ function IntentionSeal({
         aria-hidden
         className="pointer-events-none absolute inset-[7px] rounded-full border border-dashed border-gold/35"
       />
-      <Sparkle size={7} opacity={active ? 0.9 : 0.5} className="mb-2" />
-      <span className="font-serif text-[14px] tracking-[4px] text-gold-soft">注入意念</span>
-      <Sparkle size={6} opacity={active ? 0.72 : 0.38} className="mt-2" />
+      <Sparkle size={7} opacity={active ? 0.9 : 0.5} className="mb-1.5" />
+      <span className="pl-[3px] font-serif text-[13px] tracking-[3px] text-gold-soft">注入意念</span>
+      <Sparkle size={6} opacity={active ? 0.72 : 0.38} className="mt-1.5" />
     </motion.button>
   );
 }
@@ -145,9 +158,16 @@ export default function InputScreen({
   const [stage, setStage] = useState<Stage>('forming');
   const [constellation, setConstellation] = useState<ConstellationVariant>('lyra');
   const [focused, setFocused] = useState(false);
+  const reduceMotion = useReducedMotion();
+  const schedule = useManagedTimeouts();
 
   useLayoutEffect(() => {
-    textareaRef.current?.focus({ preventScroll: true });
+    // Desktop users benefit from immediate typing. On touch devices, forcing
+    // focus would open the software keyboard before the user asks for it and
+    // can collapse the carefully balanced opening layout.
+    if (window.matchMedia('(pointer: fine)').matches) {
+      textareaRef.current?.focus({ preventScroll: true });
+    }
   }, []);
 
   useLayoutEffect(() => {
@@ -174,7 +194,7 @@ export default function InputScreen({
   // region where the constellation forms — so "words → light → stars" reads as
   // one continuous gesture instead of a scatter followed by a separate sigil.
   useLayoutEffect(() => {
-    if (phase !== 'dissolve') return;
+    if (phase !== 'dissolve' || reduceMotion) return;
     const container = measureRef.current;
     if (!container) return;
     const charSpans = container.querySelectorAll<HTMLSpanElement>('span[data-c]');
@@ -196,7 +216,7 @@ export default function InputScreen({
         const baseY = (b.top - cBox.top) / scale + gh / 2;
         const charDelay = 160 + Math.min(idx, 12) * 46;
         const dots = 5 + Math.floor(Math.random() * 4);
-        for (let k = 0; k < dots; k++) {
+        for (let k = 0; k < dots && pts.length < MAX_PARTICLES; k++) {
           const mx = baseX + (Math.random() - 0.5) * gw * 0.6;
           const my = baseY + (Math.random() - 0.5) * gh * 0.6;
           pts.push({
@@ -212,39 +232,53 @@ export default function InputScreen({
         }
       });
     setParticles(pts);
-  }, [phase]);
+  }, [phase, reduceMotion]);
 
   function ignite() {
-    if (!q.trim() || phase !== 'input') return;
+    const question = q.trim();
+    if (!question || phase !== 'input') return;
+
+    textareaRef.current?.blur();
     setConstellation(Math.random() < 0.5 ? 'lyra' : 'corona');
     setPhase('dissolve');
+
+    if (reduceMotion) {
+      schedule(() => onSubmit(question), SYNC_TIMING.reducedComplete);
+      return;
+    }
+
     // One continuous ~4.3s arc: the words gather into light (mote-gather), the
     // constellation unhurriedly wires itself up, the centre blooms ("synced"),
     // then the overlay sinks to near-black and we hand off dark→dark to the
     // shuffle. The bloom waits for the (now slower) crown to finish drawing.
-    setTimeout(() => setShowSync(true), 1300);
-    setTimeout(() => setStage('bloom'), 3300);
-    setTimeout(() => setStage('exit'), 3800);
-    setTimeout(() => onSubmit(q.trim()), 4300);
+    schedule(() => setShowSync(true), SYNC_TIMING.overlay);
+    schedule(() => setStage('bloom'), SYNC_TIMING.bloom);
+    schedule(() => setStage('exit'), SYNC_TIMING.exit);
+    schedule(() => onSubmit(question), SYNC_TIMING.complete);
   }
 
   const isInput = phase === 'input';
 
   return (
+    <SwipeBack onBack={() => { if (isInput) onBack(); }}>
     <div
-      className="absolute inset-0 overflow-hidden px-5 pb-[20px] pt-[18px] [overflow-anchor:none]"
-      style={{ overscrollBehavior: 'none' }}
+      className="absolute inset-0 overflow-x-hidden overflow-y-auto px-5 [overflow-anchor:none]"
+      style={{
+        overscrollBehavior: 'none',
+        paddingTop: 'calc(var(--safe-top) + 12px)',
+        paddingBottom: 'calc(var(--safe-bottom) + 16px)',
+      }}
     >
       <Starfield
         density={16}
         seed={8}
         bg="linear-gradient(180deg, #100e16 0%, #0d0c13 50%, #0b0a10 100%)"
       />
-      <div className="relative z-[2] flex h-full w-full flex-col items-center">
+      <div className="relative z-[2] flex min-h-full w-full flex-col items-center">
         <AltarArtwork visible={isInput} focused={focused} />
 
         <motion.section
-          className="relative -mt-5 w-full max-w-[400px] shrink-0"
+          className="relative -mt-4 w-full max-w-[400px] shrink-0"
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: isInput ? 1 : 0, y: 0 }}
           transition={{ duration: DUR.base, delay: 0.16, ease: EASE.out }}
@@ -261,21 +295,21 @@ export default function InputScreen({
 
             <label
               htmlFor="tarot-question"
-              className="absolute left-1/2 top-0 z-[3] flex -translate-x-1/2 -translate-y-1/2 items-center gap-3 whitespace-nowrap rounded-full border border-gold/45 bg-ink px-5 py-2 font-serif text-[13px] tracking-[7px] text-gold-soft"
+              className="absolute left-1/2 top-0 z-[3] flex -translate-x-1/2 -translate-y-1/2 items-center gap-3 whitespace-nowrap rounded-full border border-gold/45 bg-ink px-5 py-2 font-serif text-[13px] text-gold-soft"
             >
               <Sparkle size={6} opacity={0.62} />
-              你的問題
+              <span className="pl-[6px] tracking-[6px]">你的問題</span>
               <Sparkle size={6} opacity={0.62} />
             </label>
 
             <div
               ref={measureRef}
-              className="relative min-h-[clamp(190px,25svh,260px)] px-7 pb-[72px] pt-[44px] font-serif text-[16px] leading-[1.9] tracking-[1px] text-parchment"
+              className="relative min-h-[clamp(160px,22dvh,240px)] px-6 pb-[64px] pt-[38px] font-serif text-[16px] leading-[1.85] tracking-[1px] text-parchment sm:px-7"
             >
               <div
                 ref={textareaMirrorRef}
                 aria-hidden
-                className="pointer-events-none invisible absolute left-7 right-7 top-[44px] whitespace-pre-wrap break-words p-0 font-serif text-[16px] leading-[1.9] tracking-[1px]"
+                className="pointer-events-none invisible absolute left-6 right-6 top-[38px] whitespace-pre-wrap break-words p-0 font-serif text-[16px] leading-[1.85] tracking-[1px] sm:left-7 sm:right-7"
               >
                 {q || ' '}
                 {'\u200b'}
@@ -287,12 +321,6 @@ export default function InputScreen({
                   ref={textareaRef}
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
-                  onPointerDown={(e) => {
-                    if (!q && document.activeElement !== e.currentTarget) {
-                      e.preventDefault();
-                      e.currentTarget.focus({ preventScroll: true });
-                    }
-                  }}
                   onFocus={() => setFocused(true)}
                   onBlur={() => setFocused(false)}
                   onKeyDown={(e) => {
@@ -303,11 +331,12 @@ export default function InputScreen({
                     }
                   }}
                   placeholder="寫下你心中的疑問"
+                  maxLength={MAX_QUESTION_LENGTH}
                   rows={1}
-                  className="min-h-[clamp(104px,16svh,168px)] max-h-[28svh] w-full resize-none overflow-y-hidden border-none bg-transparent p-0 text-left font-serif text-[16px] leading-[1.9] tracking-[1px] text-parchment caret-gold outline-none [overflow-anchor:none]"
+                  className="min-h-[clamp(88px,14dvh,156px)] max-h-[26dvh] w-full resize-none overflow-y-hidden border-none bg-transparent p-0 text-left font-serif text-[16px] leading-[1.85] tracking-[1px] text-parchment caret-gold outline-none [overflow-anchor:none]"
                 />
               ) : (
-                <div className="min-h-[clamp(104px,16svh,168px)] max-h-[28svh] overflow-y-auto whitespace-pre-wrap break-words text-left [overflow-anchor:none]">
+                <div className="min-h-[clamp(88px,14dvh,156px)] max-h-[26dvh] overflow-y-auto whitespace-pre-wrap break-words text-left [overflow-anchor:none]">
                   {Array.from(q).map((ch, i) => (
                     <span
                       key={i}
@@ -355,7 +384,7 @@ export default function InputScreen({
         </motion.section>
 
         <motion.div
-          className="relative z-[4] mt-auto flex shrink-0 flex-col items-center pt-[clamp(56px,8svh,86px)]"
+          className="relative z-[4] mt-auto flex shrink-0 flex-col items-center pt-[clamp(52px,7dvh,76px)]"
           animate={{ opacity: isInput ? 1 : 0 }}
           transition={{ duration: DUR.fast, ease: EASE.out }}
           style={{ pointerEvents: isInput ? 'auto' : 'none' }}
@@ -373,5 +402,6 @@ export default function InputScreen({
         {showSync && <SyncOverlay stage={stage} constellation={constellation} />}
       </AnimatePresence>
     </div>
+    </SwipeBack>
   );
 }
